@@ -1,0 +1,29 @@
+{
+  "name": "@pos/api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "migrate:tenants": "tsx src/scripts/migrateTenants.ts",
+    "seed:dev": "tsx src/scripts/seedDev.ts",
+    "admin:grant": "tsx src/scripts/grantAdmin.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@libsql/client": "^0.18.0",
+    "@pos/core": "*",
+    "hono": "^4.13.23",
+    "jose": "^6.2.19",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

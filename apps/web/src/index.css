@@ -1,0 +1,214 @@
+@import 'tailwindcss';
+@import './design/tokens.generated.css';
+
+/* Map design tokens to Tailwind utilities (bg-surface, text-fg, rounded-md, text-total ...).
+   Components only ever use these names, so light/dark come for free from the tokens. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-pressed: var(--surface-pressed);
+  --color-separator: var(--separator);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-disabled: var(--fg-disabled);
+  --color-accent: var(--accent);
+  --color-accent-pressed: var(--accent-pressed);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-success: var(--success);
+  --color-on-success: var(--on-success);
+  --color-success-soft: var(--success-soft);
+  --color-success-text: var(--success-text);
+  --color-warning: var(--warning);
+  --color-on-warning: var(--on-warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-danger: var(--danger);
+  --color-danger-pressed: var(--danger-pressed);
+  --color-on-danger: var(--on-danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+  --color-focus: var(--focus);
+  --color-scrim: var(--scrim);
+
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+
+  --shadow-1: var(--elev-1);
+  --shadow-2: var(--elev-2);
+  --shadow-3: var(--elev-3);
+
+  --font-sans: var(--font-stack);
+
+  --text-caption: var(--type-caption);
+  --text-caption--line-height: var(--type-caption-lh);
+  --text-footnote: var(--type-footnote);
+  --text-footnote--line-height: var(--type-footnote-lh);
+  --text-body: var(--type-body);
+  --text-body--line-height: var(--type-body-lh);
+  --text-headline: var(--type-headline);
+  --text-headline--line-height: var(--type-headline-lh);
+  --text-headline--font-weight: var(--type-headline-fw);
+  --text-title3: var(--type-title-3);
+  --text-title3--line-height: var(--type-title-3-lh);
+  --text-title3--font-weight: var(--type-title-3-fw);
+  --text-title2: var(--type-title-2);
+  --text-title2--line-height: var(--type-title-2-lh);
+  --text-title2--font-weight: var(--type-title-2-fw);
+  --text-title1: var(--type-title-1);
+  --text-title1--line-height: var(--type-title-1-lh);
+  --text-title1--font-weight: var(--type-title-1-fw);
+  --text-large-title: var(--type-large-title);
+  --text-large-title--line-height: var(--type-large-title-lh);
+  --text-large-title--font-weight: var(--type-large-title-fw);
+  --text-amount: var(--type-amount);
+  --text-amount--line-height: var(--type-amount-lh);
+  --text-amount--font-weight: var(--type-amount-fw);
+  --text-total: var(--type-total);
+  --text-total--line-height: var(--type-total-lh);
+  --text-total--font-weight: var(--type-total-fw);
+  --text-hero: var(--type-hero);
+  --text-hero--line-height: var(--type-hero-lh);
+  --text-hero--font-weight: var(--type-hero-fw);
+
+  --ease-spring: var(--ease-ios);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-stack);
+    font-size: var(--type-body);
+    line-height: var(--type-body-lh);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Money and counts: digits keep the same width so totals never jump. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+  }
+
+  /* Haptic-like press feedback. Colors still change when motion is reduced. */
+  .pressable {
+    transition:
+      transform var(--dur-fast) var(--ease-ios),
+      background-color var(--dur-fast) ease,
+      box-shadow var(--dur-fast) ease;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  .pressable:active:not(:disabled):not([aria-disabled='true']) {
+    transform: scale(var(--press-scale));
+  }
+
+  /* GLASS: chrome only (top bar, tab bar, sheets, modals, popovers, floating cart).
+     Never on item buttons, prices, cart lines, totals or change due. */
+  .glass {
+    --_blur: var(--blur-bar);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--_blur)) saturate(180%);
+    backdrop-filter: blur(var(--_blur)) saturate(180%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      var(--elev-2);
+  }
+  .glass-sheet {
+    --_blur: var(--blur-sheet);
+  }
+  .glass-popover {
+    --_blur: var(--blur-popover);
+  }
+}
+
+/* Solid fallbacks: no backdrop-filter support, the OS asks for less transparency,
+   or the app turned glass off because the device dropped frames (data-glass="off"). */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: var(--glass-solid);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+:root[data-glass='off'] .glass {
+  background: var(--glass-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    /* 0s, not 0.01ms: transition-property defaults to "all", so any non-zero duration
+       would turn every style change into a (tiny) transition. */
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  .pressable:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Sheet motion (Radix sets data-state). */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes sheet-out {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.sheet-content[data-state='open'] {
+  animation: sheet-in var(--dur-slow) var(--ease-ios);
+}
+.sheet-content[data-state='closed'] {
+  animation: sheet-out var(--dur-base) ease-in;
+}
+.sheet-overlay[data-state='open'] {
+  animation: fade-in var(--dur-base) ease-out;
+}
+.sheet-overlay[data-state='closed'] {
+  animation: fade-out var(--dur-base) ease-in;
+}

@@ -1,0 +1,8 @@
+{
+  "frames": 136,
+  "medianMs": 16.7,
+  "p95Ms": 66.7,
+  "over33ms": 14,
+  "cpuThrottle": 4,
+  "note": "proxy, not a device measurement"
+}

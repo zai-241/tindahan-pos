@@ -1,0 +1,7 @@
+{
+  "test": "acceptance #14 proxy (scripted, not a person)",
+  "provisionMs": 878,
+  "scriptedMs": 1076,
+  "taps": 14,
+  "includes": "tap name, 4-digit PIN, sign in, then test #4 to the receipt"
+}

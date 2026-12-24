@@ -1,0 +1,19 @@
+{
+  "name": "tindahan-pos",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "test": "npm run test -w packages/core && npm run test -w apps/api && npm run test -w apps/web",
+    "typecheck": "npm run typecheck -w packages/core && npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "migrate:tenants": "npm run migrate:tenants -w apps/api",
+    "seed:dev": "npm run seed:dev -w apps/api",
+    "e2e": "npm run e2e -w apps/web",
+    "admin:grant": "npm run admin:grant -w apps/api --"
+  }
+}
