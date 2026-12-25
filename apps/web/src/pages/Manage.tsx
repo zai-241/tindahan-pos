@@ -8,12 +8,18 @@ import { Billing } from './manage/Billing';
 import { BusinessSettings } from './manage/BusinessSettings';
 import { MenuManager } from './manage/MenuManager';
 import { Registers } from './manage/Registers';
+import { Reports } from './manage/Reports';
+import { Shift } from './manage/Shift';
 import { StaffManager } from './manage/StaffManager';
+import { Stock } from './manage/Stock';
 
-type Section = 'menu' | 'staff' | 'registers' | 'business' | 'billing';
+export type Section = 'menu' | 'reports' | 'stock' | 'shift' | 'staff' | 'registers' | 'business' | 'billing';
 
 const SECTIONS: { id: Section; label: string; min: Role }[] = [
   { id: 'menu', label: 'Menu', min: 'cashier' },
+  { id: 'shift', label: 'Shift', min: 'cashier' },
+  { id: 'reports', label: 'Reports', min: 'manager' },
+  { id: 'stock', label: 'Stock', min: 'manager' },
   { id: 'staff', label: 'Staff', min: 'manager' },
   { id: 'registers', label: 'Registers', min: 'manager' },
   { id: 'business', label: 'Business', min: 'owner' },
@@ -58,6 +64,12 @@ export function Manage({ section }: { section: Section }) {
       )}
       {!allowed || section === 'menu' ? (
         <MenuManager />
+      ) : section === 'shift' ? (
+        <Shift />
+      ) : section === 'reports' ? (
+        <Reports />
+      ) : section === 'stock' ? (
+        <Stock />
       ) : section === 'staff' ? (
         <StaffManager />
       ) : section === 'registers' ? (

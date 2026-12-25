@@ -23,9 +23,10 @@ type Auth = 'session' | 'device' | 'none';
 
 /**
  * Calls the API. The server works out which business from the token; we never send it.
+ * `timeoutMs`: a connection that is there but doesn't answer counts as offline after this long.
  * `auth`: the staff/owner sign-in (default), this register's device token, or nothing.
  */
-export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: Auth } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: Auth; timeoutMs?: number } = {}): Promise<T> {
   const auth = init.auth ?? 'session';
   if (auth === 'session' && !session.staff()) await ensureFreshSignIn();
   const token = auth === 'session' ? session.token() : auth === 'device' ? session.device()?.token : null;
@@ -38,6 +39,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
         ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      ...(init.timeoutMs && 'timeout' in AbortSignal ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}),
     });
   } catch {
     window.dispatchEvent(new CustomEvent('pos:connection', { detail: false }));

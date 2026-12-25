@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { choiceSummary } from '@/features/cart';
-import { dateTimeOf, METHOD_LABEL, ORDER_TYPE_LABEL, type Order, type Settings } from '@/features/types';
+import { dateTimeOf, METHOD_LABEL, ORDER_TYPE_LABEL, orderLabel, type Order, type Settings } from '@/features/types';
 import { cn } from '@/lib/cn';
 import { formatPeso } from '@/lib/money';
 
@@ -15,7 +15,7 @@ export function Receipt({ order, settings, className }: { order: Order; settings
   const header = settings.receipt.header || settings.business.name;
   return (
     <article
-      aria-label={`Receipt for order ${order.orderNumber}`}
+      aria-label={`Receipt for order ${order.offlineCode ?? order.orderNumber}`}
       className={cn('receipt-paper mx-auto w-full max-w-[360px] bg-[#fff] px-4 py-5 font-mono text-[13px] leading-snug text-[#000]', className)}
     >
       <header className="text-center">
@@ -25,7 +25,7 @@ export function Receipt({ order, settings, className }: { order: Order; settings
       </header>
 
       <Rule />
-      <p className="text-center text-[22px] font-bold">ORDER #{order.orderNumber}</p>
+      <p className="text-center text-[22px] font-bold">{order.offlineCode ? orderLabel(order).toUpperCase() : `ORDER #${order.orderNumber}`}</p>
       <p className="text-center">{ORDER_TYPE_LABEL[order.orderType]}</p>
       <Row left={dateTimeOf(order.createdAt)} />
       {order.cashierName && <Row left={`Cashier: ${order.cashierName}`} />}
@@ -64,6 +64,10 @@ export function Receipt({ order, settings, className }: { order: Order; settings
             </>
           )}
         </div>
+      ))}
+
+      {order.refunds.map((r, i) => (
+        <Row key={i} left="REFUNDED" right={`−${formatPeso(r.amountCentavos)}`} strong />
       ))}
 
       {settings.tax.vatRegistered && (

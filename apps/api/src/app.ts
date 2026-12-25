@@ -20,7 +20,8 @@ import { registerManageRoutes } from './routes/manageApi.js';
 import { registerTenantRoutes } from './routes/tenantApi.js';
 import { mintDevToken } from './routing/auth.js';
 import { Approvals } from './tenant/approvals.js';
-import { PinAttemptLimiter } from './tenant/pins.js';
+import { registerStoreRoutes } from './routes/storeApi.js';
+import { StoredPinLimiter, type PinLimiter } from './tenant/pins.js';
 import { getProvisioningStatus, provisionTenant, ProvisioningError } from './provisioning/provision.js';
 import { migrateAllTenants } from './tenant/migrateAll.js';
 import { LATEST_TENANT_SCHEMA } from './tenant/migrations/index.js';
@@ -35,7 +36,7 @@ export interface AppDeps {
   verifier: TokenVerifier;
   connections?: TenantConnectionCache;
   approvals?: Approvals;
-  pinLimiter?: PinAttemptLimiter;
+  pinLimiter?: PinLimiter;
   tokens?: SessionTokens;
   devAuth?: DevAuthCodes;
   billing?: BillingService;
@@ -85,7 +86,7 @@ export function createApp(deps: AppDeps) {
   const { env, control, provider } = deps;
   const connections = deps.connections ?? new TenantConnectionCache(provider, env.TENANT_CONNECTION_CACHE_SIZE);
   const tokens = deps.tokens ?? new SessionTokens(deviceSecret(env));
-  const pinLimiter = deps.pinLimiter ?? new PinAttemptLimiter();
+  const pinLimiter = deps.pinLimiter ?? new StoredPinLimiter(control.db);
   const billing = deps.billing ?? new BillingService(control, createBillingProvider(env, control), { appUrl: env.APP_URL });
   const routerDeps = { control, verifier: deps.verifier, connections, tokens, billing };
   const app = new Hono();
@@ -171,7 +172,7 @@ export function createApp(deps: AppDeps) {
   }
 
   // ---- Super-admin console --------------------------------------------------------------
-  app.route('/platform', platformRoutes({ control, billing, verifier: deps.verifier, connections }));
+  app.route('/platform', platformRoutes({ control, billing, verifier: deps.verifier, connections, provider }));
 
   // ---- Registered registers: staff list and PIN login -----------------------------------
   app.route('/device', deviceRoutes({ ...routerDeps, pinLimiter }));
@@ -219,7 +220,8 @@ export function createApp(deps: AppDeps) {
     });
   });
 
-  registerTenantRoutes(api, { approvals: deps.approvals ?? new Approvals(approvalSecret(env)), pinLimiter });
+  registerTenantRoutes(api, { approvals: deps.approvals ?? new Approvals(approvalSecret(env)), pinLimiter, control, billing });
+  registerStoreRoutes(api, { billing });
   registerManageRoutes(api, { control, tokens, billing });
   registerBillingRoutes(api, { control, billing });
 

@@ -9,7 +9,7 @@
 ![Hono](https://img.shields.io/badge/API-Hono-E36002)
 ![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 ![Tailwind 4](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
-![Status](https://img.shields.io/badge/status-phase%204%20of%208-orange)
+[![Tests](https://github.com/zai-241/tindahan-pos/actions/workflows/test.yml/badge.svg)](https://github.com/zai-241/tindahan-pos/actions/workflows/test.yml)
 
 <img src="docs/phase-2/screenshots/tablet-light-sell.png" alt="The sell screen on a tablet" width="720">
 
@@ -25,6 +25,8 @@ flowchart LR
     D --> E[🧾 Receipt]
     D --> F[📺 Queue screen]
     D --> G[(Shop's own database)]
+    D -. no internet .-> H[📱 Kept on the device]
+    H -. back online .-> G
 ```
 
 Every shop gets **its own database**, so one business can never read another's sales.
@@ -32,11 +34,26 @@ Every shop gets **its own database**, so one business can never read another's s
 ---
 
 Subscription POS for small Philippine shops. One database per subscription.
-Status: **Phase 4 of 8 done**: plans and a 14-day trial, paying through PayMongo's hosted pages
-(test mode; a built-in fake provider for local work), webhooks, one entitlement check for limits and
-features, the lapse policy (7-day grace, then read-only) and the super-admin console. Review notes:
-[docs/phase-4/REVIEW.md](docs/phase-4/REVIEW.md) (earlier: [Phase 3](docs/phase-3/REVIEW.md),
-[Phase 2](docs/phase-2/REVIEW.md), [Phase 1](docs/phase-1/REVIEW.md)).
+
+**What it does**
+
+- **Sell** by touch, with Senior/PWD and promo discounts, VAT, cash, GCash, Maya and split payments,
+  receipts for 58 and 80 mm paper, and a queue screen for the kitchen.
+- **Keep selling without internet.** Sales are kept on the device and sent by themselves later.
+- **Refund or void** with a manager's PIN.
+- **Shifts:** starting cash, cash in and out, and a count at the end.
+- **Stock and recipes:** say what each size and option uses, and every sale takes it off.
+- **Reports** by day, hour, item, cashier and payment type, with CSV downloads.
+- **Subscriptions:** a 14-day trial, three plans, paying on PayMongo's pages, a grace period, and a
+  super-admin console.
+
+**Not proven yet:** it has not been run against real PayMongo, Supabase, Turso or a mail service, on a
+real thermal printer, or on a live server. Two features the plans list, multi-branch reports and
+loyalty, are not built; shops don't see them. Tax settings need an accountant's check, and receipts
+are not official receipts.
+
+Notes per phase: [1](docs/phase-1/REVIEW.md), [2](docs/phase-2/REVIEW.md), [3](docs/phase-3/REVIEW.md),
+[4](docs/phase-4/REVIEW.md), [5 to 8](docs/phase-5-8/REVIEW.md).
 
 ## Layout
 
@@ -117,11 +134,13 @@ http://localhost:5173/design.
 npm test
 ```
 
-Core (28): acceptance #4–#6, Senior/PWD, rounding, payments, 2,000 random orders, entitlements. API
-(103): acceptance #1–#3, #9 and #10, sign-up, registers, PIN sign-in and lockouts, roles, menu edits,
+The unit and API tests cover, among others: core acceptance #4–#6, Senior/PWD, rounding, payments, 2,000 random orders, entitlements. API:
+acceptance #1–#3, #9 and #10, sign-up, registers, PIN sign-in and lockouts, roles, menu edits,
 settings, orders, approvals, voids, queue, Turso provider, billing rules (trial, grace, upgrade credit,
 downgrade, MRR), PayMongo signature checks and request shapes, webhook idempotency, super-admin
-access. Web (123): contrast audit, tokens, peso and percent inputs, billing display helpers.
+access, offline sales, stock, refunds, shifts, reports, PIN locks, reminders and deleting a canceled
+shop. Web: contrast audit, tokens, peso and percent inputs, billing display helpers, offline sales,
+report dates.
 
 ```powershell
 npx playwright install chromium
@@ -131,11 +150,15 @@ npx playwright install chromium
 npm run e2e
 ```
 
-Starts its own API on :8788 with a throwaway `apps/api/data-e2e` folder and the web app on :5174
+To use a browser you already have instead of downloading one, set `E2E_BROWSER` to `msedge` or `chrome`
+first. `E2E_API_PORT` and `E2E_WEB_PORT` change the ports if something else is using them.
+The two frame-rate checks are skipped on GitHub, whose machines have no graphics card. They run on yours.
+
+Starts its own API on :8788 with a throwaway `apps/api/data-e2e` folder and the built web app on :5174
 (your dev data is never touched). It runs acceptance #4, #5, #8, #9 and #10, the sign-up wizard (with the plan step), paying on the
 fake provider's test page, the super-admin console, a new
 cashier signing in on a register and selling test #4, menu edits, removing a register, the queue,
-offline and read-only states, and axe WCAG 2.1 AA on every screen in light and dark. It also checks the
+selling offline and syncing, stock, shifts, reports, refunds, the read-only state, and axe WCAG 2.1 AA on every screen in light and dark. It also checks the
 glass budget, that no money is drawn on glass, touch targets, 320px reflow and keyboard use, on phone
 and tablet. Screenshots go to `docs/phase-2/`, `docs/phase-3/` and `docs/phase-4/screenshots/`.
 
@@ -211,6 +234,7 @@ webhook can mark a payment paid. Prices are the amounts charged; there is no VAT
 - `POST /webhooks/paymongo` (or `/webhooks/fake`): signed events only; repeats are ignored.
 - Super-admin (email sign-in + platform admin): `/platform/overview`, `/platform/tenants`,
   `/platform/tenants/:id`, `POST /platform/tenants/:id/health-check`, `POST /platform/tenants/:id/extend-trial`,
+  `POST /platform/tenants/:id/delete-data` (canceled over 90 days ago, short name typed to confirm),
   `GET /platform/payments?status=&before=` (every shop, 50 at a time), `GET /platform/plans`,
   `PUT /platform/plans/:id`, `PUT /platform/settings`.
 
@@ -243,6 +267,12 @@ The tenant is resolved on the server, never from the request.
 - `POST /api/orders/:id/queue`: `preparing` / `ready` / `completed`
 - `POST /api/approvals`: manager PIN → 5-minute approval for one action on one order
 - `POST /api/orders/:id/void`: reason + approval
+- `POST /api/orders/:id/refund`: amount, cash or e-wallet, reason + approval
+- `PUT /api/offline-orders/:id`: a sale made without internet, with the time, prices and tax rules it was
+  sold under
+- `/api/shifts`, `/api/shifts/:id/cash`, `/api/shifts/:id/close`: the drawer of one register
+- `/api/stock`, `/api/stock/:id/moves`, `/api/recipes/:variant|modifier/:id` (manager or owner)
+- `GET /api/reports/sales?from=&to=`, `GET /api/reports/export?kind=orders|items&from=&to=` (manager or owner)
 - Manage (manager or owner unless noted): `/api/members` (staff), `/api/devices` (registers; adding
   one needs an email sign-in and respects the plan limit), `/api/catalog/manage`, `/api/catalog/...`
   (items, categories, option groups; sold-out is open to every role), `/api/settings/business|receipt|tax`
@@ -250,7 +280,4 @@ The tenant is resolved on the server, never from the request.
 
 ## Deploying
 
-Not yet: Phase 8. Billing in production also needs `BILLING_PROVIDER=paymongo` and an https
-`APP_URL`; the API refuses to start with the fake provider when `NODE_ENV=production`.
-
-Phase 8 covers deploy instructions (Render or Fly.io for the API, Turso for databases).
+Step by step, with everything that needs an account of your own: [docs/DEPLOY.md](docs/DEPLOY.md).

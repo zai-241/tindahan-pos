@@ -46,6 +46,9 @@ const EnvSchema = z.object({
   // The web app's address (where the payment page sends the owner back) and this API's own.
   APP_URL: z.string().url().default('http://localhost:5173'),
   API_PUBLIC_URL: z.string().url().optional().or(z.literal('')),
+  // Reminder emails before a trial or paid period ends. Without SMTP_URL none are sent.
+  SMTP_URL: z.string().optional().or(z.literal('')),
+  EMAIL_FROM: z.string().optional().or(z.literal('')),
   // How often every business is re-checked for trial/period ends (seconds; 0 = off).
   BILLING_SWEEP_SECONDS: z.coerce.number().int().min(0).default(600),
 });
@@ -82,6 +85,7 @@ export function loadEnv(overrides: Partial<Record<keyof Env, unknown>> = {}): En
       console.warn('[billing] PayMongo is in TEST mode: no real money is collected.');
     }
   }
+  if (env.SMTP_URL && !env.EMAIL_FROM) throw new Error('SMTP_URL needs EMAIL_FROM, the address reminders come from.');
   if (env.DEV_AUTH_FIXED_CODE && env.NODE_ENV !== 'test') {
     throw new Error('DEV_AUTH_FIXED_CODE is for automated tests only.');
   }

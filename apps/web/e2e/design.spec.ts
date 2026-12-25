@@ -183,6 +183,7 @@ test('void needs a typed reason before the red button works', async ({ page }) =
  * docs/phase-1/perf-proxy.json.
  */
 test('perf proxy: scrolling with glass on, CPU throttled 4×', async ({ page }, info) => {
+  test.skip(!!process.env.GITHUB_ACTIONS, 'frame times need a graphics card, which GitHub runners do not have: run this on a real computer');
   test.skip(info.project.name !== 'tablet', 'tablet layout only');
   await open(page, 'light');
   await page.emulateMedia({ reducedMotion: 'no-preference' });

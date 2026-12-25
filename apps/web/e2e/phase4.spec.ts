@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { SignJWT } from 'jose';
-import { E2E_EMAIL_CODE, E2E_SECRET } from '../playwright.config';
+import { E2E_EMAIL_CODE, E2E_SECRET, E2E_API } from '../playwright.config';
 import { blurredLayers, isPhone, moneyOnGlass, smallTargets } from './helpers';
 
 /**
  * Phase 4: plans, the trial, paying (through the built-in fake provider's test page, no real
  * money), the lapse policy (acceptance #10) and the super-admin console.
  */
-const API = 'http://localhost:8788';
+const API = E2E_API;
 const SHOTS4 = '../../docs/phase-4/screenshots';
 const AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const OWNER_PIN = '2580'; // test value
@@ -52,7 +52,7 @@ const tokenFor = (subject: string) =>
 
 /** On the fake provider's test page: pay, and come back to the Plan page. */
 async function payOnTestPage(page: Page, button = 'Pay with GCash') {
-  await expect(page).toHaveURL(/localhost:8788\/fake-pay\//);
+  await expect(page).toHaveURL(new RegExp(`^${API}/fake-pay/`));
   await expect(page.getByText('TEST MODE · no real money')).toBeVisible();
   await page.getByRole('button', { name: button }).click();
   await expect(page).toHaveURL(/\/manage\/billing/);

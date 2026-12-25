@@ -143,21 +143,6 @@ test.describe('order queue', () => {
 });
 
 test.describe('states', () => {
-  test('offline: banner shows and the sale cannot be completed; the order is kept', async ({ page, context }) => {
-    await signIn(page);
-    await openSell(page);
-    await page.getByRole('button', { name: /^Taro/ }).click();
-    await page.getByRole('dialog', { name: 'Taro' }).getByRole('button', { name: /^Add to order/ }).click();
-    await charge(page);
-    await page.getByRole('group', { name: 'Cash tendered' }).getByRole('button', { name: 'Exact' }).click();
-    await context.setOffline(true);
-    await expect(page.getByRole('status').filter({ hasText: 'Offline' }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Complete sale' })).toBeDisabled();
-    await context.setOffline(false);
-    await page.reload();
-    await expect(page.getByTestId('checkout-total')).toHaveText('₱100.00'); // still there after reload
-  });
-
   test('read-only (lapsed plan): selling is off, with a banner', async ({ page }) => {
     await signIn(page);
     await page.route('**/api/me', async (route) => {
@@ -339,6 +324,7 @@ test.describe('design rules on the sell and checkout screens', () => {
  * throttling does not slow, so this cannot replace a run on the target tablet.
  */
 test('perf proxy: sell screen with glass, CPU throttled 4×', async ({ page }, info) => {
+  test.skip(!!process.env.GITHUB_ACTIONS, 'frame times need a graphics card, which GitHub runners do not have: run this on a real computer');
   test.skip(info.project.name !== 'tablet', 'tablet layout only');
   await signIn(page);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });

@@ -146,6 +146,8 @@ export class BillingService {
     this.clock = opts.clock ?? (() => new Date());
   }
 
+  readonly now = () => this.clock();
+
   private nowIso() {
     return this.clock().toISOString();
   }

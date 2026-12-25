@@ -4,6 +4,7 @@ import { StateView } from '@/components/ui/Banner';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmSheet } from '@/components/ui/Sheet';
+import { useWaitingSales } from '@/features/offline';
 import { api, ApiError } from '@/lib/api';
 import { session, type StaffSession } from '@/lib/session';
 
@@ -17,6 +18,7 @@ const ROLE: Record<string, string> = { owner: 'Owner', manager: 'Manager', cashi
 
 /** A registered register with nobody signed in: tap your name, enter your PIN. */
 export function PinLogin() {
+  const waiting = useWaitingSales();
   const [screen, setScreen] = useState<DeviceScreen | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [who, setWho] = useState<DeviceScreen['staff'][number] | null>(null);
@@ -53,7 +55,7 @@ export function PinLogin() {
           <StateView
             kind="error"
             title={loadError.offline ? 'Can’t reach the server' : 'Couldn’t open this register'}
-            message={loadError.message}
+            message={loadError.offline ? 'Signing in with a PIN needs the internet. Sales already made are safe on this device.' : loadError.message}
             action={<Button onClick={load}>Try again</Button>}
           />
         ) : (
@@ -65,9 +67,14 @@ export function PinLogin() {
 
   return (
     <main id="main" className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 py-8">
-      <header className="mb-6">
+      <header className={who ? 'mx-auto mb-6 w-full max-w-sm' : 'mb-6'}>
         <p className="text-title2 text-fg">{screen.businessName}</p>
         <p className="text-footnote text-fg-muted">Register: {screen.device.name}</p>
+        {waiting.length > 0 && (
+          <p className="mt-1 text-footnote text-fg">
+            {waiting.length === 1 ? '1 sale' : `${waiting.length} sales`} made offline will be sent when someone signs in.
+          </p>
+        )}
       </header>
 
       {who ? (
@@ -144,7 +151,7 @@ export function PinLogin() {
         open={confirmReset}
         onOpenChange={setConfirmReset}
         title="Stop using this device as a register?"
-        description="This device forgets the business and goes back to the email sign-in. Sales already made stay saved. To remove it from the business too, the owner removes it in Manage → Registers."
+        description={`${waiting.length ? `Sign in first to send the ${waiting.length === 1 ? 'sale' : `${waiting.length} sales`} made offline: after this, only an owner or manager signing in here by email can send them. ` : ''}This device forgets the business and goes back to the email sign-in. Sales already made stay saved. To remove it from the business too, the owner removes it in Manage → Registers.`}
         confirmLabel="Stop using as register"
         onConfirm={() => session.forgetRegister()}
       />
