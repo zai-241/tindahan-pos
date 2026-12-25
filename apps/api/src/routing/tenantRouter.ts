@@ -50,8 +50,11 @@ export interface RouterDeps {
   billing?: BillingService;
 }
 
-/** Paying (and seeing what to pay) must keep working while the business is read-only. */
-const OPEN_WHEN_READ_ONLY = /^\/api\/billing(\/|$)/;
+/**
+ * Paying (and seeing what to pay) must keep working while the business is read-only. So must sending
+ * sales made offline before the plan ran out; that route checks their dates itself.
+ */
+const OPEN_WHEN_READ_ONLY = /^\/api\/(billing|offline-orders)(\/|$)/;
 
 /**
  * Opens a business's database once the caller is known to belong to it. Refuses businesses

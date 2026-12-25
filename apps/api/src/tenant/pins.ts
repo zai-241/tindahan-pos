@@ -42,14 +42,22 @@ export async function setMemberPin(db: Client, memberId: string, pin: string): P
   await db.execute({ sql: 'UPDATE members SET pin_hash = ? WHERE id = ?', args: [await hashPin(pin), memberId] });
 }
 
+type Eventually<T> = T | Promise<T>;
+export interface PinLimiter {
+  /** Seconds until this key may try again, or 0. */
+  lockedFor(key: string): Eventually<number>;
+  fail(key: string): Eventually<void>;
+  succeed(key: string): Eventually<void>;
+}
+
 /**
  * Slows down PIN guessing: after 5 wrong PINs the key (a business's approvals, or one person's
  * login on one register) is locked for 5 minutes. Each further lockout without a correct PIN
  * in between doubles the wait, up to 1 hour, so guessing all 10,000 four-digit PINs takes
- * months instead of days. In memory, per API process (good enough for one server; Phase 8
- * revisits this if the API runs on several machines).
+ * months instead of days. This one keeps its counts in memory, for tests; the API uses
+ * StoredPinLimiter below.
  */
-export class PinAttemptLimiter {
+export class PinAttemptLimiter implements PinLimiter {
   private readonly state = new Map<string, { failures: number; lockedUntil: number; lockouts: number }>();
   constructor(
     private readonly maxFailures = 5,
@@ -81,5 +89,44 @@ export class PinAttemptLimiter {
 
   succeed(key: string): void {
     this.state.delete(key);
+  }
+}
+
+/**
+ * The same rules, kept in the control database: a restart doesn't clear a lock, and several servers
+ * share one count. Each failure is a single statement, so guesses sent together all count.
+ */
+export class StoredPinLimiter implements PinLimiter {
+  constructor(
+    private readonly db: Client,
+    private readonly maxFailures = 5,
+    private readonly lockMs = 5 * 60_000,
+    private readonly maxLockMs = 60 * 60_000,
+  ) {}
+
+  async lockedFor(key: string): Promise<number> {
+    const rs = await this.db.execute({ sql: 'SELECT locked_until FROM pin_lockouts WHERE key = ?', args: [key] });
+    return Math.max(0, Math.ceil((Number(rs.rows[0]?.locked_until ?? 0) - Date.now()) / 1000));
+  }
+
+  async fail(key: string): Promise<void> {
+    await this.db.batch(
+      [
+        { sql: 'INSERT OR IGNORE INTO pin_lockouts (key) VALUES (?)', args: [key] },
+        {
+          sql: `UPDATE pin_lockouts
+                   SET failures = CASE WHEN failures + 1 >= ?1 THEN 0 ELSE failures + 1 END,
+                       locked_until = CASE WHEN failures + 1 >= ?1 THEN ?2 + MIN(?3 * (1 << MIN(lockouts, 10)), ?4) ELSE locked_until END,
+                       lockouts = lockouts + (failures + 1 >= ?1)
+                 WHERE key = ?5`,
+          args: [this.maxFailures, Date.now(), this.lockMs, this.maxLockMs, key],
+        },
+      ],
+      'write',
+    );
+  }
+
+  async succeed(key: string): Promise<void> {
+    await this.db.execute({ sql: 'DELETE FROM pin_lockouts WHERE key = ?', args: [key] });
   }
 }

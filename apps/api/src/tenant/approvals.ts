@@ -1,6 +1,6 @@
 import { jwtVerify, SignJWT } from 'jose';
 
-export type ApprovalAction = 'discount' | 'void';
+export type ApprovalAction = 'discount' | 'void' | 'refund';
 
 /**
  * A manager approval is a short-lived signed note: "member M approved ACTION on order O of
@@ -23,11 +23,15 @@ export class Approvals {
       .sign(this.key);
   }
 
-  /** Returns the approving member's id, or null when the token does not fit this exact use. */
-  async check(token: string | undefined, want: { tenantId: string; action: ApprovalAction; orderId: string }): Promise<string | null> {
+  /**
+   * Returns the approving member's id, or null when the token does not fit this exact use.
+   * `late`: an order sold offline is sent hours after the manager typed the PIN, so its approval may
+   * be old. It is still tied to that one order.
+   */
+  async check(token: string | undefined, want: { tenantId: string; action: ApprovalAction; orderId: string }, late = false): Promise<string | null> {
     if (!token) return null;
     try {
-      const { payload } = await jwtVerify(token, this.key, { audience: 'pos-approval', algorithms: ['HS256'] });
+      const { payload } = await jwtVerify(token, this.key, { audience: 'pos-approval', algorithms: ['HS256'], clockTolerance: late ? '90 days' : 0 });
       if (payload.tid !== want.tenantId || payload.act !== want.action || payload.oid !== want.orderId || !payload.sub) return null;
       return payload.sub;
     } catch {

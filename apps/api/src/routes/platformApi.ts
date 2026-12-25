@@ -9,6 +9,8 @@ import { addDays } from '../billing/lifecycle.js';
 import { now, type ControlRepo } from '../control/controlDb.js';
 import { currentVersion } from '../db/migrate.js';
 import type { TokenVerifier } from '../routing/auth.js';
+import type { TenantDbProvider } from '../db/provider.js';
+import { deleteTenantData } from '../provisioning/remove.js';
 import type { TenantConnectionCache } from '../routing/connectionCache.js';
 import { apiError } from '../routing/tenantRouter.js';
 import { LATEST_TENANT_SCHEMA } from '../tenant/migrations/index.js';
@@ -32,7 +34,7 @@ const PlanBody = z.object({
  * platform_admins table is what lets them in. It reads the control database only: a tenant's
  * sales, menu and staff stay closed (support access with the owner's consent comes later).
  */
-export function platformRoutes(deps: { control: ControlRepo; billing: BillingService; verifier: TokenVerifier; connections: TenantConnectionCache }) {
+export function platformRoutes(deps: { control: ControlRepo; billing: BillingService; verifier: TokenVerifier; connections: TenantConnectionCache; provider: TenantDbProvider }) {
   const { control, billing } = deps;
   const app = new Hono<PlatformEnv>();
 
@@ -68,7 +70,7 @@ export function platformRoutes(deps: { control: ControlRepo; billing: BillingSer
 
   app.get('/tenants', async (c) => {
     const rs = await control.db.execute(
-      `SELECT t.id, t.slug, t.business_name, t.business_type, t.status, t.created_at,
+      `SELECT t.id, t.slug, t.business_name, t.business_type, t.status, t.created_at, t.read_only_until,
               d.provider, d.state AS db_state, d.schema_version, d.last_error, d.last_migrated_at,
               s.status AS sub_status, s.plan_id, p.name AS plan_name, s.billing_interval, s.renewal,
               s.trial_ends_at, s.current_period_end, s.grace_ends_at, s.cancel_at_period_end, s.price_centavos,
@@ -78,7 +80,7 @@ export function platformRoutes(deps: { control: ControlRepo; billing: BillingSer
          JOIN tenant_databases d ON d.tenant_id = t.id
          LEFT JOIN subscriptions s ON s.id = (SELECT id FROM subscriptions WHERE tenant_id = t.id ORDER BY created_at DESC LIMIT 1)
          LEFT JOIN plans p ON p.id = s.plan_id
-        WHERE t.status <> 'deleted'
+        WHERE d.state <> 'deleted'
         ORDER BY t.created_at DESC`,
     );
     return c.json({ tenants: rs.rows, latestTenantSchema: LATEST_TENANT_SCHEMA });
@@ -140,6 +142,14 @@ export function platformRoutes(deps: { control: ControlRepo; billing: BillingSer
     await control.audit(actor(c), 'trial_extended', id, { days, from: sub.trial_ends_at, to: until });
     await billing.refresh(id, true);
     return c.json({ trialEndsAt: until });
+  });
+
+  /** Deletes a canceled business's database for good, 90 days after it was canceled. Never automatic. */
+  app.post('/tenants/:id/delete-data', async (c) => {
+    const { confirmSlug } = z.object({ confirmSlug: z.string().max(60) }).parse(await c.req.json());
+    await billing.refresh(c.req.param('id'), true);
+    await deleteTenantData({ ...deps, clock: billing.now }, c.req.param('id'), confirmSlug.trim(), actor(c));
+    return c.json({ deleted: true });
   });
 
   app.get('/plans', async (c) => c.json({ plans: await billing.plans(true), features: FEATURES, limitKeys: LIMIT_KEYS }));

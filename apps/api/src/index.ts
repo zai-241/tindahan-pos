@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
+import { sendReminders, smtpSender } from './billing/reminders.js';
 import { ControlRepo, openControlDb } from './control/controlDb.js';
 import { createProvider } from './db/provider.js';
 import { loadEnv } from './env.js';
@@ -11,7 +12,15 @@ const provider = await createProvider(env);
 const { app, connections, billing } = createApp({ env, control, provider, verifier: createTokenVerifier(env) });
 
 // Trials and paid periods end on the clock, not only when someone opens the app.
-const sweep = () => billing.sweep().catch((e) => console.error('[billing] sweep failed', e));
+const sendMail = env.SMTP_URL ? await smtpSender(env.SMTP_URL, env.EMAIL_FROM!) : null;
+const sweep = async () => {
+  try {
+    await billing.sweep();
+    if (sendMail) await sendReminders(control, sendMail, env.APP_URL);
+  } catch (e) {
+    console.error('[billing] sweep failed', e);
+  }
+};
 const sweepTimer = env.BILLING_SWEEP_SECONDS > 0 ? setInterval(sweep, env.BILLING_SWEEP_SECONDS * 1000) : null;
 void sweep();
 console.log(`Billing: ${billing.provider.kind}${billing.provider.kind === 'fake' ? ' (test payments only)' : ''}`);

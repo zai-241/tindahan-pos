@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { SessionTokens } from '../auth/sessionTokens.js';
 import type { DeviceRow, TenantRow } from '../control/controlDb.js';
 import { apiError, openTenant, type RouterDeps } from '../routing/tenantRouter.js';
-import { verifyPin, type PinAttemptLimiter } from '../tenant/pins.js';
+import { verifyPin, type PinLimiter } from '../tenant/pins.js';
 
 type DeviceEnv = { Variables: { device: DeviceRow; tenant: TenantRow; db: Client } };
 
@@ -16,7 +16,7 @@ const LoginBody = z.object({ memberId: z.string().min(1).max(64), pin: z.string(
  * What a registered register can do before anyone signs in: show the staff list and log a
  * person in with their PIN. Everything else needs the staff session this returns.
  */
-export function deviceRoutes(deps: RouterDeps & { tokens: SessionTokens; pinLimiter: PinAttemptLimiter }) {
+export function deviceRoutes(deps: RouterDeps & { tokens: SessionTokens; pinLimiter: PinLimiter }) {
   const app = new Hono<DeviceEnv>();
 
   app.use(
@@ -59,7 +59,7 @@ export function deviceRoutes(deps: RouterDeps & { tokens: SessionTokens; pinLimi
     const db = c.get('db');
     const body = LoginBody.parse(await c.req.json());
     const key = `login:${device.id}:${body.memberId}`;
-    const wait = deps.pinLimiter.lockedFor(key);
+    const wait = await deps.pinLimiter.lockedFor(key);
     if (wait) throw apiError(429, `Too many wrong PINs. Try again in ${Math.ceil(wait / 60)} min.`, 'locked', { retryAfterSeconds: wait });
 
     const rs = await db.execute({
@@ -73,10 +73,10 @@ export function deviceRoutes(deps: RouterDeps & { tokens: SessionTokens; pinLimi
       args: [randomUUID(), new Date().toISOString(), m ? String(m.id) : null, ok ? 'staff_login' : 'staff_login_failed', 'device', device.id, JSON.stringify({ device: device.name })],
     });
     if (!m || !ok) {
-      deps.pinLimiter.fail(key);
+      await deps.pinLimiter.fail(key);
       throw apiError(403, 'Wrong PIN', 'wrong_pin');
     }
-    deps.pinLimiter.succeed(key);
+    await deps.pinLimiter.succeed(key);
     await deps.control.touchDevice(device.id);
     const token = await deps.tokens.signStaff({ tenantId: device.tenant_id, deviceId: device.id, memberId: String(m.id) });
     return c.json({ token, member: { id: String(m.id), name: String(m.display_name), role: String(m.role) } });

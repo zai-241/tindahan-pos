@@ -236,5 +236,25 @@ export const controlMigrations: Migration[] = [
         ('growth', 'Growth', 99900, 999000, '{"branches":1,"devices":3,"users":10,"items":null}', '["daily_report","full_reports","csv_export","inventory","shifts"]', 1, 2, 'Up to 3 registers, inventory, shifts, full reports', datetime('now'), datetime('now')),
         ('pro', 'Pro', 199900, 1999000, '{"branches":null,"devices":null,"users":null,"items":null}', '["daily_report","full_reports","csv_export","inventory","shifts","multi_branch","loyalty"]', 1, 3, 'Unlimited branches, registers and staff, loyalty', datetime('now'), datetime('now'))`,
     ],
+  },  {
+    version: 5,
+    name: 'pin_lockouts_and_reminders',
+    up: [
+      `CREATE TABLE pin_lockouts (
+         key TEXT PRIMARY KEY,
+         failures INTEGER NOT NULL DEFAULT 0,
+         locked_until INTEGER NOT NULL DEFAULT 0,
+         lockouts INTEGER NOT NULL DEFAULT 0
+       )`,
+      // One row per reminder email, so nobody gets the same one twice.
+      `CREATE TABLE billing_reminders (
+         subscription_id TEXT NOT NULL REFERENCES subscriptions(id),
+         ends_at TEXT NOT NULL,
+         days INTEGER NOT NULL,
+         email TEXT NOT NULL,
+         sent_at TEXT NOT NULL,
+         PRIMARY KEY (subscription_id, ends_at, days, email)
+       )`,
+    ],
   },
 ];

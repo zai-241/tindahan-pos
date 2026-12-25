@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Client, InStatement, Row } from '@libsql/client';
-import { computeTotals, MoneyError, type DiscountInput, type PaymentInput } from '@pos/core';
+import { computeTotals, MoneyError, type DiscountInput, type PaymentInput, type TaxSettings } from '@pos/core';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { Approvals } from './approvals.js';
 import { readSettings } from './settings.js';
+import { returnStock, STOCK_SCHEMA, useStock } from './stock.js';
 
 const now = () => new Date().toISOString();
 
@@ -68,12 +69,44 @@ export const CreateOrderBody = z.object({
 });
 export type CreateOrderBody = z.infer<typeof CreateOrderBody>;
 
+/**
+ * What a register adds when it sends a sale it made without internet. The customer has already paid,
+ * so the prices, names and tax rules they were charged with are kept as they were.
+ */
+export const OfflineOrderBody = CreateOrderBody.extend({
+  offline: z.object({
+    soldAt: z.string().datetime(),
+    cashierMemberId: Id,
+    tax: z.object({
+      vatRegistered: z.boolean(),
+      vatRateBasisPoints: z.number().int().min(0).max(10000),
+      pricesIncludeVat: z.boolean(),
+      seniorPwdDiscountBasisPoints: z.number().int().min(0).max(10000),
+      seniorPwdVatExempt: z.boolean(),
+    }),
+    lines: z
+      .array(
+        z.object({
+          itemName: z.string().min(1).max(120),
+          variantName: z.string().max(120),
+          unitPriceCentavos: money,
+          modifiers: z.array(z.object({ id: Id, group: z.string().max(120), name: z.string().max(120), priceCentavos: money })).max(20),
+        }),
+      )
+      .min(1)
+      .max(100),
+  }),
+}).refine((b) => b.offline.lines.length === b.lines.length, 'Every line needs its price');
+export type OfflineSale = z.infer<typeof OfflineOrderBody>['offline'];
+
 /** Who is acting, as resolved by the tenant router from an owner sign-in or a staff PIN session. */
 export interface Actor {
   tenantId: string;
   memberId: string;
   /** The registered device of a PIN session; null for an owner signed in by email. */
   deviceId: string | null;
+  /** This business's schema, which may be one behind during a rollout. */
+  schemaVersion: number;
 }
 
 const DISCOUNT_LABEL: Record<string, string> = { senior: 'Senior Citizen', pwd: 'PWD' };
@@ -93,38 +126,16 @@ function placeholders(n: number) {
   return Array.from({ length: n }, () => '?').join(',');
 }
 
-/**
- * Save a completed sale. Prices come from this tenant's catalog, never from the device;
- * the one totals function works out every amount; then the order, its lines, discount,
- * payments and audit entry are written in one transaction.
- *
- * Idempotent on the client-generated order id: sending the same order again returns the
- * saved one (200) instead of a duplicate.
- */
-export async function createOrder(
-  db: Client,
-  actor: Actor,
-  orderId: string,
-  body: CreateOrderBody,
-  approvals: Approvals,
-): Promise<{ created: boolean; order: OrderDetail }> {
-  if (!z.string().uuid().safeParse(orderId).success) throw new HTTPException(400, { message: 'Order id must be a UUID' });
+interface PricedLine {
+  line: CreateOrderBody['lines'][number];
+  itemName: string;
+  variantName: string;
+  unitPriceCentavos: number;
+  modifiers: { id: string; group: string; name: string; priceCentavos: number }[];
+}
 
-  // A PIN session belongs to one register and may only save orders as that register.
-  if (actor.deviceId && body.deviceId !== actor.deviceId) {
-    throw new HTTPException(403, { message: 'This order was started on another register' });
-  }
-
-  const existing = await getOrder(db, orderId);
-  if (existing) {
-    if (existing.deviceId !== body.deviceId) throw new HTTPException(409, { message: 'That order id is already used' });
-    return { created: false, order: existing };
-  }
-
-  const cashier = { id: actor.memberId };
-  const settings = await readSettings(db);
-
-  // ---- Look up every price on the server --------------------------------------------------
+/** Looks up every price on the server and checks that each line can still be sold as ordered. */
+async function priceFromMenu(db: Client, body: CreateOrderBody): Promise<PricedLine[]> {
   const variantIds = [...new Set(body.lines.map((l) => l.variantId))];
   const modifierIds = [...new Set(body.lines.flatMap((l) => l.modifierIds))];
   const itemIds = [...new Set(body.lines.map((l) => l.itemId))];
@@ -155,7 +166,7 @@ export async function createOrder(
   const variants = new Map(variantRs.rows.map((r) => [String(r.id), r]));
   const modifiers = new Map(modifierRs.rows.map((r) => [String(r.id), r]));
 
-  const priced = body.lines.map((line, i) => {
+  return body.lines.map((line, i) => {
     const v = variants.get(line.variantId);
     if (!v || String(v.item_id) !== line.itemId || !Number(v.variant_active) || !Number(v.item_active)) {
       throw new HTTPException(409, { message: `Line ${i + 1} is no longer on the menu. Refresh and try again.` });
@@ -182,15 +193,97 @@ export async function createOrder(
         throw new HTTPException(400, { message: `Line ${i + 1} needs a ${String(link.group_name)}` });
       }
     }
-    return { line, v, chosen };
+    return {
+      line,
+      itemName: String(v.item_name),
+      variantName: String(v.variant_name),
+      unitPriceCentavos: Number(v.price_centavos),
+      modifiers: chosen.map((m) => ({ id: String(m.id), group: String(m.group_name), name: String(m.name), priceCentavos: Number(m.price_centavos) })),
+    };
   });
+}
+
+/** What changed on the menu since an offline sale, in words for the manager. Null when nothing did. */
+async function menuDifferences(db: Client, priced: PricedLine[]): Promise<string | null> {
+  const peso = (n: number) => `₱${(n / 100).toFixed(2)}`;
+  const variantIds = [...new Set(priced.map((p) => p.line.variantId))];
+  const modifierIds = [...new Set(priced.flatMap((p) => p.modifiers.map((m) => m.id)))];
+  const [v, m] = await Promise.all([
+    db.execute({ sql: `SELECT id, price_centavos FROM item_variants WHERE id IN (${placeholders(variantIds.length)})`, args: variantIds }),
+    db.execute({ sql: `SELECT id, price_centavos FROM modifiers WHERE id IN (${placeholders(modifierIds.length)})`, args: modifierIds }),
+  ]);
+  const menu = new Map([...v.rows, ...m.rows].map((r) => [String(r.id), Number(r.price_centavos)]));
+  const notes = new Set<string>();
+  const compare = (id: string, name: string, sold: number) => {
+    const now = menu.get(id);
+    if (now === undefined) notes.add(`${name} isn’t on the menu`);
+    else if (now !== sold) notes.add(`${name} sold at ${peso(sold)}, the menu says ${peso(now)}`);
+  };
+  for (const p of priced) {
+    compare(p.line.variantId, `${p.itemName} ${p.variantName}`.trim(), p.unitPriceCentavos);
+    for (const x of p.modifiers) compare(x.id, x.name, x.priceCentavos);
+  }
+  return notes.size ? [...notes].join('. ') : null;
+}
+
+/** The person who made an offline sale, who may not be the one signed in when it is sent. */
+async function offlineCashier(db: Client, memberId: string, actor: Actor): Promise<string> {
+  const rs = await db.execute({ sql: 'SELECT id FROM members WHERE id = ?', args: [memberId] });
+  return rs.rows[0] ? memberId : actor.memberId;
+}
+
+/**
+ * When an offline sale happened, by the register's own clock. A clock that is clearly wrong must not
+ * lose the sale or hide it in another year, so it is then dated now, with a note.
+ */
+function offlineTime(soldAt: string): { at: string; note: string | null } {
+  const age = Date.now() - Date.parse(soldAt);
+  if (age < -5 * 60_000 || age > 60 * DAY_MS) return { at: now(), note: `The register’s clock said ${soldAt}, so this is dated when it was sent` };
+  return { at: new Date(Math.min(Date.parse(soldAt), Date.now())).toISOString(), note: null };
+}
+
+/**
+ * Save a completed sale. Prices come from this tenant's catalog, never from the device;
+ * the one totals function works out every amount; then the order, its lines, discount,
+ * payments and audit entry are written in one transaction.
+ *
+ * Idempotent on the client-generated order id: sending the same order again returns the
+ * saved one (200) instead of a duplicate.
+ */
+export async function createOrder(
+  db: Client,
+  actor: Actor,
+  orderId: string,
+  body: CreateOrderBody,
+  approvals: Approvals,
+  offline: OfflineSale | null = null,
+): Promise<{ created: boolean; order: OrderDetail }> {
+  if (!z.string().uuid().safeParse(orderId).success) throw new HTTPException(400, { message: 'Order id must be a UUID' });
+
+  // A PIN session belongs to one register and may only save orders as that register.
+  if (actor.deviceId && body.deviceId !== actor.deviceId) {
+    throw new HTTPException(403, { message: 'This order was started on another register' });
+  }
+
+  const existing = await getOrder(db, orderId);
+  if (existing) {
+    if (existing.deviceId !== body.deviceId) throw new HTTPException(409, { message: 'That order id is already used' });
+    return { created: false, order: existing };
+  }
+
+  const settings = await readSettings(db);
+  const cashier = { id: offline ? await offlineCashier(db, offline.cashierMemberId, actor) : actor.memberId };
+
+  // Prices come from this business's own menu. Only a sale already made offline brings its own.
+  const priced: PricedLine[] = offline ? body.lines.map((line, i) => ({ line, ...offline.lines[i]! })) : await priceFromMenu(db, body);
+  const tax = offline?.tax ?? settings.tax;
 
   // ---- Discount and its approval ---------------------------------------------------------
   let discount: DiscountInput | null = null;
   let approverId: string | null = null;
   const d = body.discount ?? null;
   if (d?.kind === 'percent' || d?.kind === 'fixed') {
-    approverId = await approvals.check(body.approvalToken, { tenantId: actor.tenantId, action: 'discount', orderId });
+    approverId = await approvals.check(body.approvalToken, { tenantId: actor.tenantId, action: 'discount', orderId }, offline !== null);
     if (!approverId) throw new HTTPException(403, { message: 'A manager must approve this discount' });
     discount = d.kind === 'percent' ? { kind: 'percent', basisPoints: d.basisPoints } : { kind: 'fixed', amountCentavos: d.amountCentavos };
   } else if (d) {
@@ -201,13 +294,13 @@ export async function createOrder(
   let totals;
   try {
     totals = computeTotals({
-      lines: priced.map(({ line, v, chosen }) => ({
-        unitPriceCentavos: Number(v.price_centavos),
-        modifierPricesCentavos: chosen.map((m) => Number(m.price_centavos)),
+      lines: priced.map(({ line, unitPriceCentavos, modifiers }) => ({
+        unitPriceCentavos,
+        modifierPricesCentavos: modifiers.map((m) => m.priceCentavos),
         quantity: line.quantity,
       })),
       discount,
-      tax: settings.tax,
+      tax: tax as TaxSettings,
       payments: body.payments as PaymentInput[],
     });
   } catch (err) {
@@ -223,8 +316,12 @@ export async function createOrder(
   if (!totals.canComplete) throw new HTTPException(400, { message: 'The order is not fully paid' });
 
   // ---- Write it all in one transaction ---------------------------------------------------
-  const t = now();
+  const when = offline ? offlineTime(offline.soldAt) : { at: now(), note: null };
+  const t = when.at;
   const day = manilaDay(new Date(t));
+  const note = offline ? [when.note, await menuDifferences(db, priced)].filter(Boolean).join('. ') || null : null;
+  // A drink sold hours ago offline was handed over long ago: keep it off the kitchen's screen.
+  const queue = offline && Date.now() - Date.parse(t) > 30 * 60_000 ? 'completed' : 'preparing';
   const stmts: InStatement[] = [
     {
       // Order numbers restart each Manila business day. Computed inside the insert, so two
@@ -233,21 +330,21 @@ export async function createOrder(
               subtotal_centavos, discount_centavos, vatable_centavos, vat_centavos, vat_exempt_centavos,
               total_centavos, cashier_member_id, created_at, completed_at)
             VALUES (?, ?, (SELECT COALESCE(MAX(order_number), 0) + 1 FROM orders WHERE created_at >= ? AND created_at < ?),
-              ?, 'completed', 'preparing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              ?, 'completed', '${queue}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         orderId, body.deviceId, day.start, day.end, body.orderType, body.note || null,
         totals.subtotalCentavos, totals.discountCentavos, totals.vatableCentavos, totals.vatCentavos,
         totals.vatExemptCentavos, totals.totalCentavos, cashier.id, t, t,
       ],
     },
-    ...priced.map(({ line, v, chosen }, i): InStatement => ({
+    ...priced.map(({ line, itemName, variantName, unitPriceCentavos, modifiers }, i): InStatement => ({
       sql: `INSERT INTO order_lines (id, order_id, item_id, item_name, variant_name, unit_price_centavos, modifiers_json,
               modifiers_total_centavos, quantity, line_total_centavos, note)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
-        randomUUID(), orderId, line.itemId, String(v.item_name), String(v.variant_name), Number(v.price_centavos),
-        JSON.stringify(chosen.map((m) => ({ id: String(m.id), group: String(m.group_name), name: String(m.name), priceCentavos: Number(m.price_centavos) }))),
-        chosen.reduce((s, m) => s + Number(m.price_centavos), 0), line.quantity, totals.lines[i]!.grossCentavos, line.note || null,
+        randomUUID(), orderId, line.itemId, itemName, variantName, unitPriceCentavos,
+        JSON.stringify(modifiers.map(({ id, group, name, priceCentavos }) => ({ id, group, name, priceCentavos }))),
+        modifiers.reduce((s, m) => s + m.priceCentavos, 0), line.quantity, totals.lines[i]!.grossCentavos, line.note || null,
       ],
     })),
     ...totals.payments.map((p): InStatement => ({
@@ -255,8 +352,17 @@ export async function createOrder(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [randomUUID(), orderId, p.method, p.amountCentavos, p.tenderedCentavos, p.changeCentavos, p.reference, t],
     })),
-    audit(t, cashier.id, 'order_completed', 'order', orderId, { total: totals.totalCentavos, payments: totals.payments.map((p) => p.method) }),
+    audit(now(), cashier.id, 'order_completed', 'order', orderId, {
+      total: totals.totalCentavos,
+      payments: totals.payments.map((p) => p.method),
+      ...(offline ? { offline: true, soldAt: offline.soldAt, sentBy: actor.memberId, note } : {}),
+    }),
   ];
+  if (offline) stmts.push({ sql: 'UPDATE orders SET synced_at = ? WHERE id = ?', args: [now(), orderId] });
+  if (actor.schemaVersion >= STOCK_SCHEMA) {
+    if (note) stmts.push({ sql: 'UPDATE orders SET offline_note = ? WHERE id = ?', args: [note, orderId] });
+    stmts.push(...(await useStock(db, orderId, body.lines, cashier.id, t)));
+  }
   if (d && totals.discountCentavos + totals.vatRemovedCentavos > 0) {
     stmts.push({
       sql: `INSERT INTO order_discounts (id, order_id, kind, label, basis_points, amount_centavos, approved_by_member_id, id_number, created_at)
@@ -264,7 +370,7 @@ export async function createOrder(
       args: [
         randomUUID(), orderId, d.kind,
         d.kind === 'percent' || d.kind === 'fixed' ? d.label || (d.kind === 'percent' ? `Promo ${d.basisPoints / 100}%` : 'Promo') : DISCOUNT_LABEL[d.kind]!,
-        d.kind === 'percent' ? d.basisPoints : d.kind === 'fixed' ? null : settings.tax.seniorPwdDiscountBasisPoints,
+        d.kind === 'percent' ? d.basisPoints : d.kind === 'fixed' ? null : tax.seniorPwdDiscountBasisPoints,
         totals.discountCentavos, approverId, d.kind === 'senior' || d.kind === 'pwd' ? d.idNumber : null, t,
       ],
     });
@@ -321,6 +427,11 @@ export interface OrderDetail {
   discount: { kind: string; label: string; basisPoints: number | null; amountCentavos: number; idNumber: string | null; approvedBy: string | null } | null;
   payments: { method: string; amountCentavos: number; tenderedCentavos: number | null; changeCentavos: number | null; reference: string | null }[];
   void: { reason: string; at: string; approvedBy: string | null } | null;
+  refunds: { amountCentavos: number; cashCentavos: number; reason: string; at: string; approvedBy: string | null }[];
+  /** When a sale made without internet reached the server; null for a normal sale. */
+  syncedAt: string | null;
+  /** Something for a manager to check about an offline sale. */
+  offlineNote: string | null;
 }
 
 const ORDER_SELECT = `SELECT o.*, c.display_name AS cashier_name FROM orders o LEFT JOIN members c ON c.id = o.cashier_member_id`;
@@ -339,9 +450,9 @@ function toLine(r: Row): OrderLineView {
   };
 }
 
-function assemble(o: Row, lines: Row[], discounts: Row[], payments: Row[], voids: Row[]): OrderDetail {
+function assemble(o: Row, lines: Row[], discounts: Row[], payments: Row[], adjustments: Row[]): OrderDetail {
   const d = discounts[0];
-  const v = voids[0];
+  const v = adjustments.find((a) => a.kind === 'void');
   return {
     id: String(o.id),
     deviceId: String(o.device_id),
@@ -376,6 +487,17 @@ function assemble(o: Row, lines: Row[], discounts: Row[], payments: Row[], voids
       reference: p.reference == null ? null : String(p.reference),
     })),
     void: v ? { reason: String(v.reason), at: String(v.created_at), approvedBy: v.approver_name == null ? null : String(v.approver_name) } : null,
+    refunds: adjustments
+      .filter((a) => a.kind === 'refund')
+      .map((a) => ({
+        amountCentavos: Number(a.amount_centavos),
+        cashCentavos: Number(a.cash_centavos ?? 0),
+        reason: String(a.reason),
+        at: String(a.created_at),
+        approvedBy: a.approver_name == null ? null : String(a.approver_name),
+      })),
+    syncedAt: o.synced_at == null ? null : String(o.synced_at),
+    offlineNote: o.offline_note == null ? null : String(o.offline_note),
   };
 }
 
@@ -389,7 +511,7 @@ async function children(db: Client, where: string, args: string[]) {
     db.execute({ sql: `SELECT p.* FROM payments p WHERE p.order_id IN (${where}) ORDER BY p.rowid`, args }),
     db.execute({
       sql: `SELECT a.*, m.display_name AS approver_name FROM order_adjustments a LEFT JOIN members m ON m.id = a.approved_by_member_id
-             WHERE a.kind = 'void' AND a.order_id IN (${where})`,
+             WHERE a.order_id IN (${where}) ORDER BY a.rowid`,
       args,
     }),
   ]);
@@ -455,23 +577,73 @@ export async function voidOrder(db: Client, actor: Actor, orderId: string, body:
   const order = await getOrder(db, orderId);
   if (!order) throw new HTTPException(404, { message: 'Order not found' });
   if (order.void) throw new HTTPException(409, { message: 'This order is already voided' });
+  if (order.refunds.length) throw new HTTPException(409, { message: 'Part of this order was refunded. Refund the rest instead.' });
   if (order.totalCentavos === 0) throw new HTTPException(400, { message: 'A ₱0.00 order has nothing to void' });
   const member = { id: actor.memberId };
   const t = now();
   const id = randomUUID();
+  const v3 = actor.schemaVersion >= STOCK_SCHEMA;
+  const cash = order.payments.filter((p) => p.method === 'cash').reduce((n, p) => n + p.amountCentavos, 0);
   const [ins] = await db.batch(
     [
       {
-        sql: `INSERT INTO order_adjustments (id, order_id, kind, amount_centavos, reason, performed_by_member_id, approved_by_member_id, created_at)
-              SELECT ?, ?, 'void', ?, ?, ?, ?, ?
-               WHERE NOT EXISTS (SELECT 1 FROM order_adjustments WHERE order_id = ? AND kind = 'void')`,
-        args: [id, orderId, order.totalCentavos, body.reason, member.id, approverId, t, orderId],
+        sql: `INSERT INTO order_adjustments (id, order_id, kind, amount_centavos, reason, performed_by_member_id, approved_by_member_id, created_at${v3 ? ', device_id, cash_centavos' : ''})
+              SELECT ?, ?, 'void', ?, ?, ?, ?, ?${v3 ? ', ?, ?' : ''}
+               WHERE NOT EXISTS (SELECT 1 FROM order_adjustments WHERE order_id = ?)`,
+        args: [id, orderId, order.totalCentavos, body.reason, member.id, approverId, t, ...(v3 ? [actor.deviceId ?? order.deviceId, cash] : []), orderId],
       },
       audit(t, member.id, 'order_voided', 'order', orderId, { reason: body.reason, approvedBy: approverId, amount: order.totalCentavos }),
+      ...(v3 ? returnStock(orderId, id, member.id, t) : []),
     ],
     'write',
   );
   if (!ins?.rowsAffected) throw new HTTPException(409, { message: 'This order is already voided' });
+  return (await getOrder(db, orderId))!;
+}
+
+export const RefundBody = z.object({
+  /** Made by the device, so sending it twice refunds once. */
+  id: z.string().uuid(),
+  amountCentavos: z.number().int().min(1),
+  /** How the money went back. Cash comes out of this register's drawer. */
+  method: z.enum(['cash', 'e-wallet']),
+  reason: z.string().trim().min(1).max(200),
+  approvalToken: z.string().max(2000),
+});
+
+/** Gives back part or all of an order's money. Like a void, it is a new record and never an edit. */
+export async function refundOrder(db: Client, actor: Actor, orderId: string, body: z.infer<typeof RefundBody>, approvals: Approvals) {
+  if (actor.schemaVersion < STOCK_SCHEMA) throw new HTTPException(503, { message: 'Your business is being upgraded. Try again in a minute.' });
+  const approverId = await approvals.check(body.approvalToken, { tenantId: actor.tenantId, action: 'refund', orderId });
+  if (!approverId) throw new HTTPException(403, { message: 'A manager must approve this refund' });
+  const order = await getOrder(db, orderId);
+  if (!order) throw new HTTPException(404, { message: 'Order not found' });
+  if (order.void) throw new HTTPException(409, { message: 'This order was voided' });
+  const t = now();
+  // The limit is checked inside the insert, so two refunds at once can't return more than was paid.
+  const [ins] = await db.batch(
+    [
+      {
+        sql: `INSERT OR IGNORE INTO order_adjustments (id, order_id, kind, amount_centavos, reason, performed_by_member_id, approved_by_member_id, created_at, device_id, cash_centavos)
+              SELECT ?, ?, 'refund', ?, ?, ?, ?, ?, ?, ?
+               WHERE (SELECT COALESCE(SUM(amount_centavos), 0) FROM order_adjustments WHERE order_id = ?) + ? <= ?`,
+        args: [
+          body.id, orderId, body.amountCentavos, body.reason, actor.memberId, approverId, t, actor.deviceId ?? order.deviceId,
+          body.method === 'cash' ? body.amountCentavos : 0, orderId, body.amountCentavos, order.totalCentavos,
+        ],
+      },
+      {
+        // Logged only when the insert above really added a row
+        sql: "INSERT INTO audit_log (id, at, member_id, action, entity, entity_id, detail_json) SELECT ?, ?, ?, 'order_refund', 'order', ?, ? WHERE changes() > 0",
+        args: [randomUUID(), t, actor.memberId, orderId, JSON.stringify({ id: body.id, amount: body.amountCentavos, method: body.method, reason: body.reason, approvedBy: approverId })],
+      },
+    ],
+    'write',
+  );
+  if (!ins?.rowsAffected) {
+    const same = await db.execute({ sql: 'SELECT 1 FROM order_adjustments WHERE id = ? AND order_id = ?', args: [body.id, orderId] });
+    if (!same.rows.length) throw new HTTPException(409, { message: 'That’s more than what is left to refund on this order' });
+  }
   return (await getOrder(db, orderId))!;
 }
 
