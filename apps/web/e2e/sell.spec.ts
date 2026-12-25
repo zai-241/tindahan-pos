@@ -324,6 +324,7 @@ test.describe('design rules on the sell and checkout screens', () => {
  * throttling does not slow, so this cannot replace a run on the target tablet.
  */
 test('perf proxy: sell screen with glass, CPU throttled 4×', async ({ page }, info) => {
+  test.skip(!!process.env.GITHUB_ACTIONS, 'frame times need a graphics card, which GitHub runners do not have: run this on a real computer');
   test.skip(info.project.name !== 'tablet', 'tablet layout only');
   await signIn(page);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });

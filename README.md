@@ -152,6 +152,7 @@ npm run e2e
 
 To use a browser you already have instead of downloading one, set `E2E_BROWSER` to `msedge` or `chrome`
 first. `E2E_API_PORT` and `E2E_WEB_PORT` change the ports if something else is using them.
+The two frame-rate checks are skipped on GitHub, whose machines have no graphics card. They run on yours.
 
 Starts its own API on :8788 with a throwaway `apps/api/data-e2e` folder and the built web app on :5174
 (your dev data is never touched). It runs acceptance #4, #5, #8, #9 and #10, the sign-up wizard (with the plan step), paying on the
