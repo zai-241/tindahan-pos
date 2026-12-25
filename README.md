@@ -55,6 +55,20 @@ are not official receipts.
 Notes per phase: [1](docs/phase-1/REVIEW.md), [2](docs/phase-2/REVIEW.md), [3](docs/phase-3/REVIEW.md),
 [4](docs/phase-4/REVIEW.md), [5 to 8](docs/phase-5-8/REVIEW.md).
 
+## 📱 On the counter
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/phase-2/screenshots/phone-light-receipt.png" alt="A finished sale and its receipt"></td>
+    <td width="33%"><img src="docs/phase-5-8/screenshots/phone-offline.png" alt="Selling without internet"></td>
+    <td width="33%"><img src="docs/phase-5-8/screenshots/phone-stock.png" alt="Stock running low"></td>
+  </tr>
+</table>
+
+<img src="docs/phase-5-8/screenshots/tablet-reports.png" alt="Sales reports by item, hour, cashier and payment type">
+
+*The pictures come from the browser tests, with a made-up shop.*
+
 ## Layout
 
 ```
