@@ -6,6 +6,7 @@ const REFRESH_KEY = 'pos.refresh';
 const DEVICE_KEY = 'pos.device';
 const STAFF_KEY = 'pos.staff';
 const BROWSER_ID_KEY = 'pos.deviceId';
+const SAVED = 'pos.saved.';
 
 export interface RegisteredDevice {
   token: string;
@@ -38,6 +39,7 @@ export const session = {
   signOut: () => {
     storage.set(ACCOUNT_KEY, '');
     storage.set(REFRESH_KEY, '');
+    storage.clear(`${SAVED}account`);
     changed();
   },
 
@@ -51,6 +53,7 @@ export const session = {
     changed();
   },
   forgetRegister: () => {
+    storage.clear(SAVED);
     storage.set(DEVICE_KEY, '');
     storage.set(STAFF_KEY, '');
     changed();
@@ -66,6 +69,19 @@ export const session = {
     storage.set(STAFF_KEY, '');
     changed();
   },
+};
+
+/**
+ * The last good answer for this sign-in, so the app also opens without internet. Kept per person and
+ * removed when they sign out or the register is taken away.
+ */
+export const savedCopy = {
+  key: (what: string) => {
+    const [device, staff] = [session.device(), session.staff()];
+    return `${SAVED}${device ? `${device.id}.${staff?.member.id ?? ''}` : 'account'}.${what}`;
+  },
+  read: <T>(key: string): T | null => readJson<T>(key),
+  write: (key: string, value: unknown) => storage.set(key, JSON.stringify(value)),
 };
 
 function readJson<T>(key: string): T | null {

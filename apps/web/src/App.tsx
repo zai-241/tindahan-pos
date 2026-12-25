@@ -7,10 +7,10 @@ import { CartProvider } from '@/features/cart';
 import { PlatformAdminContext } from '@/features/platformAdmin';
 import { api, ApiError } from '@/lib/api';
 import { useLocation } from '@/lib/router';
-import { session, useSessionMode } from '@/lib/session';
+import { savedCopy, session, useSessionMode } from '@/lib/session';
 import { Checkout } from '@/pages/Checkout';
 import { DesignKit } from '@/pages/DesignKit';
-import { Manage } from '@/pages/Manage';
+import { Manage, type Section } from '@/pages/Manage';
 import { Onboarding, type ProvisioningStatus } from '@/pages/Onboarding';
 import { OrderPage, OrdersList } from '@/pages/Orders';
 import { PinLogin } from '@/pages/PinLogin';
@@ -61,7 +61,19 @@ function AccountGate({ children }: { children: ReactNode }) {
 
   const load = useCallback(() => {
     setError(null);
-    api<Account>('/account').then(setAccount, (e) => setError(e instanceof ApiError ? e : new ApiError(500, String(e))));
+    const key = savedCopy.key('who');
+    api<Account>('/account').then(
+      (a) => {
+        savedCopy.write(key, a);
+        setAccount(a);
+      },
+      (e) => {
+        const error = e instanceof ApiError ? e : new ApiError(500, String(e));
+        const saved = error.offline ? savedCopy.read<Account>(key) : null;
+        if (saved?.businesses.length) setAccount(saved);
+        else setError(error);
+      },
+    );
   }, []);
   useEffect(load, [load]);
 
@@ -96,7 +108,7 @@ function AccountGate({ children }: { children: ReactNode }) {
 function StoreApp() {
   const { path, query } = useLocation();
   const orderMatch = /^\/orders\/([0-9a-f-]{36})$/.exec(path);
-  const manageMatch = /^\/manage(?:\/(menu|staff|registers|business|billing))?$/.exec(path);
+  const manageMatch = /^\/manage(?:\/(menu|reports|stock|shift|staff|registers|business|billing))?$/.exec(path);
   return (
     <AppDataProvider
       fallback={(s, retry) => (
@@ -131,7 +143,7 @@ function StoreApp() {
         ) : orderMatch ? (
           <OrderPage key={orderMatch[1]} id={orderMatch[1]!} isNew={query.get('new') === '1'} />
         ) : manageMatch ? (
-          <Manage section={(manageMatch[1] as 'menu' | 'staff' | 'registers' | 'business' | 'billing' | undefined) ?? 'menu'} />
+          <Manage section={(manageMatch[1] as Section | undefined) ?? 'menu'} />
         ) : (
           <Sell />
         )}

@@ -67,7 +67,11 @@ export function limitsSummary(limits: Limits): string {
   return (['devices', 'users', 'items'] as const).map((k) => limitText(k, limits[k])).join(' · ');
 }
 
-export const featuresSummary = (features: FeatureKey[]) => features.map((f) => FEATURE_LABEL[f]).join(', ');
+/** Not built yet, so shops are never told they are paying for them. */
+export const UNBUILT: readonly FeatureKey[] = ['multi_branch', 'loyalty'];
+
+export const featuresSummary = (features: FeatureKey[]) =>
+  features.filter((f) => !UNBUILT.includes(f)).map((f) => FEATURE_LABEL[f]).join(', ');
 
 export const FEATURE_LABELS = FEATURE_LABEL;
 

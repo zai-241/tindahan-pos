@@ -6,6 +6,7 @@ export interface TenantRow {
   business_name: string;
   status: string;
   created_at: string;
+  read_only_until: string | null;
   db_state: string;
   schema_version: number;
   last_error: string | null;
@@ -73,6 +74,7 @@ export interface PlatformPayment {
   method: string | null;
   note: string | null;
   created_at: string;
+  read_only_until: string | null;
   paid_at: string | null;
 }
 

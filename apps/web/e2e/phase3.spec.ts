@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { SignJWT } from 'jose';
-import { E2E_EMAIL_CODE, E2E_SECRET } from '../playwright.config';
+import { E2E_EMAIL_CODE, E2E_SECRET, E2E_API } from '../playwright.config';
 import { blurredLayers, charge, isPhone, moneyOnGlass, smallTargets } from './helpers';
 
-const API = 'http://localhost:8788';
+const API = E2E_API;
 const SHOTS3 = '../../docs/phase-3/screenshots';
 const AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 // Test values only.
@@ -116,7 +116,7 @@ test.describe('Phase 3 flows', () => {
     // Owner adds a cashier.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Manage' }).click();
     const sections = page.getByRole('navigation', { name: 'Manage sections' });
-    await expect(sections.getByRole('link')).toHaveText(['Menu', 'Staff', 'Registers', 'Business', 'Plan']);
+    await expect(sections.getByRole('link')).toHaveText(['Menu', 'Shift', 'Reports', 'Stock', 'Staff', 'Registers', 'Business', 'Plan']);
     await sections.getByRole('link', { name: 'Staff' }).click();
     await page.getByRole('button', { name: 'Add staff' }).click();
     const sheet = page.getByRole('dialog', { name: 'Add staff' });
@@ -169,9 +169,9 @@ test.describe('Phase 3 flows', () => {
       JSON.stringify({ test: 'acceptance #14 proxy (scripted, not a person)', provisionMs, scriptedMs, taps, includes: 'tap name, 4-digit PIN, sign in, then test #4 to the receipt' }, null, 2),
     );
 
-    // A cashier sees the menu (sold-out switches) but not staff, registers or business.
+    // A cashier sees the menu (sold-out switches) and the shift, but not staff, registers or business.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Manage' }).click();
-    await expect(page.getByRole('navigation', { name: 'Manage sections' })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Manage sections' }).getByRole('link')).toHaveText(['Menu', 'Shift']);
     await expect(page.getByRole('button', { name: 'Add item' })).toHaveCount(0);
     await expect(page.getByRole('switch', { name: 'Sold out: Taro' })).toBeVisible();
     await page.goto('/manage/staff');

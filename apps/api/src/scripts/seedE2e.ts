@@ -68,6 +68,32 @@ for (const [slug, subject] of [
   lapsedIds.push(lapsed.tenantId);
 }
 
+// Shops of their own for the stock test, so other tests' sales don't move the counts, and shops
+// canceled long ago for the "delete this shop's data" test. One of each per browser project.
+for (const project of ['phone', 'tablet']) {
+  await provisionTenant(control, provider, {
+    slug: `stock-${project}`,
+    businessName: 'Stock Tea',
+    businessType: 'milk_tea',
+    owner: { subject: `e2e-stock-${project}`, email: `stock-${project}@example.test`, displayName: 'Stock Owner' },
+    sampleMenu: true,
+  });
+  const gone = await provisionTenant(control, provider, {
+    slug: `closed-${project}`,
+    businessName: `Closed ${project}`,
+    businessType: 'cafe',
+    owner: { subject: `e2e-closed-${project}`, email: `closed-${project}@example.test`, displayName: 'Closed Owner' },
+  });
+  await control.db.execute({
+    sql: "UPDATE subscriptions SET status = 'active', trial_ends_at = NULL, cancel_at_period_end = 1, current_period_end = ? WHERE tenant_id = ?",
+    args: [daysAgo(100), gone.tenantId],
+  });
+  await control.db.execute({
+    sql: "UPDATE tenants SET status = 'canceled', canceled_at = ?, read_only_until = ? WHERE id = ?",
+    args: [daysAgo(100), daysAgo(10), gone.tenantId],
+  });
+}
+
 // A platform admin for the super-admin console.
 const adminId = await control.upsertUser('e2e-admin', 'admin@example.test');
 await control.db.execute({ sql: "INSERT OR IGNORE INTO platform_admins (user_id, granted_by, granted_at) VALUES (?, 'seed', datetime('now'))", args: [adminId] });

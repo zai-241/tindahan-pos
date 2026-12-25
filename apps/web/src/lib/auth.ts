@@ -15,13 +15,14 @@ const SB_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ??
 export const isDevAuth = PROVIDER !== 'supabase';
 
 export class AuthError extends Error {}
+class NoConnection extends AuthError {}
 
 async function post(url: string, body: unknown, headers: Record<string, string> = {}) {
   let res: Response;
   try {
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   } catch {
-    throw new AuthError('No connection. Check the internet and try again.');
+    throw new NoConnection('No connection. Check the internet and try again.');
   }
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
@@ -69,7 +70,10 @@ export async function ensureFreshSignIn(): Promise<void> {
   if (isDevAuth || !token || !refresh || secondsLeft(token) > 60) return;
   refreshing ??= post(`${SB_URL}/auth/v1/token?grant_type=refresh_token`, { refresh_token: refresh }, { apikey: SB_KEY })
     .then((d) => session.signIn(String(d.access_token), String(d.refresh_token ?? refresh)))
-    .catch(() => session.signOut())
+    .catch((e) => {
+      // Being offline doesn't end a sign-in; only the sign-in service refusing it does.
+      if (!(e instanceof NoConnection)) session.signOut();
+    })
     .finally(() => {
       refreshing = null;
     });

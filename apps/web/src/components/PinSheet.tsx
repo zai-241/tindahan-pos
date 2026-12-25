@@ -18,7 +18,7 @@ export function PinSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  action: 'discount' | 'void';
+  action: 'discount' | 'void' | 'refund';
   orderId: string;
   purpose: string;
   onApproved: (approvalToken: string, approverName: string) => void | Promise<void>;

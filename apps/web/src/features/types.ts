@@ -93,7 +93,19 @@ export interface Order {
   discount: { kind: string; label: string; basisPoints: number | null; amountCentavos: number; idNumber: string | null; approvedBy: string | null } | null;
   payments: { method: string; amountCentavos: number; tenderedCentavos: number | null; changeCentavos: number | null; reference: string | null }[];
   void: { reason: string; at: string; approvedBy: string | null } | null;
+  refunds: { amountCentavos: number; cashCentavos: number; reason: string; at: string; approvedBy: string | null }[];
+  /** When a sale made without internet reached the server; null for a normal sale. */
+  syncedAt: string | null;
+  /** Something for a manager to check about an offline sale. */
+  offlineNote: string | null;
+  /** Only while the sale waits on this device: its real number comes from the server. */
+  offlineCode?: string;
 }
+
+/** Short code on an offline receipt. It is part of the order id, so it can be matched later. */
+export const offlineCode = (id: string) => id.slice(0, 5).toUpperCase();
+/** "#12", or "Offline 3F2A9" while the sale waits to be sent. */
+export const orderLabel = (o: Pick<Order, 'orderNumber' | 'offlineCode'>) => (o.offlineCode ? `Offline ${o.offlineCode}` : `#${o.orderNumber}`);
 
 export const ORDER_TYPE_LABEL: Record<OrderType, string> = { dine_in: 'Dine-in', take_out: 'Take-out', delivery: 'Delivery' };
 export const METHOD_LABEL: Record<string, string> = { cash: 'Cash', gcash: 'GCash', maya: 'Maya', card: 'Card' };

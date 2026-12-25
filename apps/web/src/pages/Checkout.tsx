@@ -10,11 +10,13 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
 import { useAppData, useOnline } from '@/features/appData';
-import { cartTotals, choiceSummary, useCart, type Cart, type CartDiscount } from '@/features/cart';
+import { cartTotals, choiceSummary, useCart, type CartDiscount } from '@/features/cart';
+import { offlineSale, saleBody } from '@/features/offline';
 import type { Order } from '@/features/types';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatPeso } from '@/lib/money';
+import { outbox } from '@/lib/outbox';
 import { navigate } from '@/lib/router';
 import { deviceId } from '@/lib/session';
 
@@ -32,7 +34,7 @@ const ISSUE_TEXT: Record<PaymentIssue, string> = {
 /** Checkout: total, discount, payment, change. Total, tendered and change are the biggest text. */
 export function Checkout() {
   const { cart, dispatch } = useCart();
-  const { settings, readOnly, reload } = useAppData();
+  const { me, settings, readOnly, mustConnect, reload } = useAppData();
   const online = useOnline();
   const [mode, setMode] = useState<Mode>('cash');
   const [cash, setCash] = useState(0);
@@ -62,27 +64,35 @@ export function Checkout() {
 
   if (cart.lines.length === 0) return null;
 
+  /** Keeps the sale on this device. It is sent by itself once there is internet. */
+  const completeOffline = async () => {
+    try {
+      await outbox.save(offlineSale(cart, payments, deviceId(), me, settings));
+    } catch {
+      setError('This device couldn’t save the sale. Free some space, or wait for the internet.');
+      return;
+    }
+    void navigator.storage?.persist?.();
+    dispatch({ type: 'clear' });
+    navigate(`/orders/${cart.orderId}?new=1`, { replace: true });
+  };
+
   const complete = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (!online) return await completeOffline();
       const order = await api<Order>(`/api/orders/${cart.orderId}`, {
         method: 'PUT',
-        body: {
-          deviceId: deviceId(),
-          orderType: cart.orderType,
-          note: cart.note || null,
-          lines: cart.lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, quantity: l.quantity, modifierIds: l.modifiers.map((m) => m.id) })),
-          discount: discountBody(cart),
-          approvalToken: cart.discount && 'approvalToken' in cart.discount ? cart.discount.approvalToken : undefined,
-          payments,
-          expectedTotalCentavos: totals.totalCentavos,
-        },
+        body: saleBody(cart, payments, totals.totalCentavos, deviceId()),
+        timeoutMs: 12_000,
       });
       dispatch({ type: 'clear' });
       navigate(`/orders/${order.id}?new=1`, { replace: true });
     } catch (err) {
       const e = err instanceof ApiError ? err : new ApiError(500, String(err));
+      // The order id is the same, so if the first try did get through this can't sell it twice
+      if (e.offline && !mustConnect) return await completeOffline();
       setError(e.message);
       if (e.status === 409) void reload();
     } finally {
@@ -236,16 +246,21 @@ export function Checkout() {
           ))}
           {error && <Banner tone="danger" title={error} />}
 
+          {/* On a phone the button stays in reach while scrolling */}
+          <div className="sticky bottom-0 -mx-4 bg-bg px-4 py-3 lg:static lg:m-0 lg:p-0">
           <Button
             size="xl"
             block
-            disabled={!totals.canComplete || !online || readOnly}
+            disabled={!totals.canComplete || readOnly || (!online && mustConnect)}
             loading={busy}
             onClick={complete}
           >
             Complete sale
           </Button>
-          {!online && <p className="text-footnote text-fg-muted">Reconnect to complete the sale. The order stays on this screen.</p>}
+          </div>
+          {!online && mustConnect && (
+            <p className="text-footnote text-fg-muted">This device has been offline for over a week. Connect once to keep selling. The order stays on this screen.</p>
+          )}
         </div>
       </div>
 
@@ -267,18 +282,6 @@ function discountLabel(d: CartDiscount, seniorBp: number): string {
   if (d.kind === 'percent') return `Promo ${d.basisPoints / 100}%`;
   if (d.kind === 'fixed') return 'Promo';
   return `${d.kind === 'senior' ? 'Senior Citizen' : 'PWD'} ${seniorBp / 100}%`;
-}
-
-function discountBody(cart: Cart) {
-  const d = cart.discount;
-  if (!d) return null;
-  if (d.kind === 'percent') return { kind: 'percent', basisPoints: d.basisPoints };
-  if (d.kind === 'fixed') return { kind: 'fixed', amountCentavos: d.amountCentavos };
-  return {
-    kind: d.kind,
-    idNumber: d.idNumber,
-    lineIndexes: d.lineKeys.map((k) => cart.lines.findIndex((l) => l.key === k)).filter((i) => i >= 0),
-  };
 }
 
 type Kind = 'percent' | 'fixed' | 'senior' | 'pwd';

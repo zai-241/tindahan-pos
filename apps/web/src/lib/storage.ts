@@ -7,6 +7,14 @@ export const storage = {
       return null;
     }
   },
+  /** Removes every key that starts like this. */
+  clear(prefix: string): void {
+    try {
+      for (const k of Object.keys(window.localStorage)) if (k.startsWith(prefix)) window.localStorage.removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  },
   set(key: string, value: string): void {
     try {
       window.localStorage.setItem(key, value);

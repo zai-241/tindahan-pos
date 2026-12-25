@@ -10,7 +10,7 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { Sheet } from '@/components/ui/Sheet';
 import { Toggle } from '@/components/ui/Toggle';
 import { APP_NAME } from '@/config';
-import { FEATURE_LABELS, shortDate, type Plan } from '@/features/billing';
+import { FEATURE_LABELS, shortDate, UNBUILT, type Plan } from '@/features/billing';
 import {
   matchesFilter,
   PAYMENT_STATUS_TEXT,
@@ -375,7 +375,9 @@ interface TenantDetail {
 function TenantSheet({ row, latest, onClose, onChanged }: { row: TenantRow; latest: number; onClose: () => void; onChanged: () => Promise<void> }) {
   const { data } = useLoad<TenantDetail>(`/platform/tenants/${row.id}`);
   const [health, setHealth] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'health' | 'trial' | null>(null);
+  const [busy, setBusy] = useState<'health' | 'trial' | 'delete' | null>(null);
+  const [typed, setTyped] = useState('');
+  const deletable = row.status === 'canceled' && row.read_only_until !== null && Date.parse(row.read_only_until) <= Date.now();
   const [msg, setMsg] = useState<string | null>(null);
 
   const check = async () => {
@@ -402,6 +404,18 @@ function TenantSheet({ row, latest, onClose, onChanged }: { row: TenantRow; late
     }
   };
 
+  const deleteData = async () => {
+    setBusy('delete');
+    try {
+      await api(`/platform/tenants/${row.id}/delete-data`, { method: 'POST', body: { confirmSlug: typed } });
+      await onChanged();
+      onClose();
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : 'Could not delete the data.');
+      setBusy(null);
+    }
+  };
+
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()} title={row.business_name} description={`${row.slug} · created ${shortDate(row.created_at)}`}>
       <div className="space-y-4">
@@ -423,6 +437,24 @@ function TenantSheet({ row, latest, onClose, onChanged }: { row: TenantRow; late
           <Button variant="tinted" loading={busy === 'trial'} onClick={extend}>
             Extend the trial by 7 days
           </Button>
+        )}
+        {row.status === 'canceled' && (
+          <div className="space-y-3 rounded-md bg-surface p-4 shadow-1">
+            <p className="text-headline text-fg">Delete this shop’s data</p>
+            <p className="text-footnote text-fg-muted">
+              {deletable
+                ? 'Its orders, menu, staff and stock are erased for good. Your payment records stay. This can’t be undone.'
+                : `Possible from ${shortDate(row.read_only_until)}, 90 days after it was canceled. Nothing is deleted by itself.`}
+            </p>
+            {deletable && (
+              <>
+                <TextField label={`Type ${row.slug} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+                <Button variant="destructive" block loading={busy === 'delete'} disabled={typed.trim() !== row.slug} onClick={deleteData}>
+                  Delete all data of {row.business_name}
+                </Button>
+              </>
+            )}
+          </div>
         )}
         {msg && <Banner tone="neutral" title={msg} />}
         {data && data.payments.length > 0 && (
@@ -549,7 +581,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Plan; onClose: () => voi
         </div>
         <GroupedList header="Features">
           {FEATURES.map((f) => (
-            <Toggle key={f} label={FEATURE_LABELS[f]} checked={features.includes(f)} onChange={(on) => setFeatures(on ? [...features, f] : features.filter((x) => x !== f))} />
+            <Toggle key={f} label={UNBUILT.includes(f) ? `${FEATURE_LABELS[f]} (not built yet, hidden from shops)` : FEATURE_LABELS[f]} checked={features.includes(f)} onChange={(on) => setFeatures(on ? [...features, f] : features.filter((x) => x !== f))} />
           ))}
         </GroupedList>
         <GroupedList>
